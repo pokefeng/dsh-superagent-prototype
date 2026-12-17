@@ -103,7 +103,7 @@ export const githubKind: SourceKind<GithubConfig> = {
         DSH_SUPERAGENT_GITHUB_PR_HEAD: number && trigger?.meta.isPr === true ? `refs/pull/${number}/head` : '' }
     },
   },
-  facts: (deployment): Record<string, Localized | string> => deployment ? {
+  facts: (deployment): Record<string, Localized | string> => deployment?.github.login ? {
     cli: { zh: `当前账号 @${deployment.github.login}`, en: `Current account @${deployment.github.login}` },
   } : {},
 }
@@ -130,6 +130,11 @@ async function watch(ctx: SourceContext, signal: AbortSignal): Promise<void> {
   await ctx.ready
   // Setup restarts dsh-superagent once it resolves the accounts; until then nothing is polled.
   if (!ctx.configured()) { ctx.report('github', health('paused', 'setupPending')); return }
+  // GitHub is optional: an installation that only uses Feishu keeps this Source paused until it is configured.
+  if (!ctx.deployment.repository || !ctx.deployment.github.cli) {
+    ctx.report('github', { state: 'paused', detail: 'GitHub is not configured; this installation uses Feishu.', at: new Date().toISOString() })
+    return
+  }
   while (!signal.aborted) {
     const config = ctx.config<GithubConfig>(SOURCE)
     try {
