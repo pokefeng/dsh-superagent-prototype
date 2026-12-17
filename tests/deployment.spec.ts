@@ -65,6 +65,14 @@ describe('setup', () => {
     // A renamed repository is still resolved by its old name; notifications carry GitHub's current full_name.
     expect((await resolveDeployment(machine(), { repository: 'acme/gadgets', cli: 'gh' }, probe, path)).repository).toBe('acme/widgets')
   })
+  it('leaves GitHub out when its repository and CLI are both unset, so Feishu alone can run general tasks', async () => {
+    const unprobed: Probe = async () => { throw new Error('GitHub must not be probed') }
+    await expect(resolveDeployment(machine(), {}, unprobed, path)).resolves.toMatchObject({ repository: '', github: { cli: '', login: '', noreply: '' } })
+    await expect(resolveDeployment(machine(), { repository: '', cli: '' }, unprobed, path)).resolves.toMatchObject({ repository: '' })
+    // One field alone is still an incomplete GitHub configuration.
+    await expect(resolveDeployment(machine(), { repository: '', cli: 'gh' }, probe, path)).rejects.toEqual(setupError('github', 'repositoryUnset', {}))
+    await expect(resolveDeployment(machine(), { repository: 'acme/widgets', cli: '' }, probe, path)).rejects.toEqual(setupError('github', 'agentCliUnset', {}))
+  })
   it('names what setup needs and where it is set', async () => {
     const needs = (place: string, code: string, values: Record<string, unknown>, github: unknown) =>
       expect(resolveDeployment(machine(), github, probe, path)).rejects.toEqual(setupError(place, code, values))

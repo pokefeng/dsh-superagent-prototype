@@ -2,3 +2,5 @@ For an active ticket.attention, deliver its question promptly through orchestrat
 Copy attention.question exactly into human_action; text may be a concise reformulation.
 Do not wait for a blocked report, invent a question from ordinary progress, or resend an unchanged request.
 A blocked or failed report without a structured question is not an attention request.
+A ticket with no PR completes on a ready report: deliver its answer or deliverable in the source conversation; do not require a PR or wait for a merge.
+When a ready report is truncated, read ticket/<id>/result before delivering its answer.

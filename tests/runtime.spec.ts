@@ -164,7 +164,7 @@ beforeEach(async () => {
       if (agents.has(sessionId)) return
       const agentCtx = new Context()
       const preset = {}
-      const inherited = ['bash', 'read', 'read_image', 'skill', 'job_output', 'job_list', 'job_kill', 'grep', 'web_search',
+      const inherited = ['bash', 'read', 'read_image', 'skill', 'present', 'job_output', 'job_list', 'job_kill', 'grep', 'web_search',
         'ask_user_question', 'plugin_manager', 'schedule_create', 'create_goal', 'session_create', 'session_send_message', 'feishu_doc_edit']
       const sessionTools = new Map<string, RegisteredTool>()
       tools.set(sessionId, sessionTools)
@@ -1130,6 +1130,40 @@ it('runs a GitHub-only deployment: the GitHub part of the Policy decides alone, 
   expect(next.health).not.toHaveProperty('github')
 })
 
+it('accepts a general question as a ticket, ends it on a ready answer without a PR, and delivers the result', async () => {
+  const question = feishu('50', '@bot 帮我总结一下今天会议的三点结论')
+  await receive(question)
+  await route({ kind: 'accept', trigger_id: question.id, title: '总结会议要点', worktree_name: 'summarize-meeting', acknowledgement: '收到，我来总结会议要点。' })
+  const ticket = runtime.store.tickets.list().find(item => item.origin.triggerId === question.id)!
+  const sessionId = `worker-${ticket.id}`
+  expect(ticket.execution).toMatchObject({ name: expect.stringMatching(/^summarize-meeting-/) })
+  const answer = '三点结论：先修回归，再补测试，周五发布。'
+  await runTool(sessionId, 'orchestrator_report', { state: 'ready', summary: answer })
+  expect(runtime.store.tickets.get(ticket.id)).toMatchObject({ ended: expect.objectContaining({ by: 'executor', outcome: 'completed' }) })
+  expect(await runTool(runtime.masterId, 'orchestrator_reply', { ticket_id: ticket.id, purpose: 'result', text: answer })).toEqual({ status: 'sent' })
+  expect(vi.mocked(Commands.prototype.lark).mock.calls.some(([args]) => args[1] === '+messages-reply' && args.includes(answer))).toBe(true)
+})
+
+it('runs a Feishu-only deployment: GitHub stays optional and general work needs no repository', async () => {
+  answers[HELPERS] = ''
+  const next = await restart({}, { github: { repository: '', cli: '' } })
+  await next.ready
+  expect(next.configured()).toBe(true)
+  expect(next.setupProblem).toBeUndefined()
+  expect(next.deployment.repository).toBe('')
+  expect(next.deployment.github).toEqual({ cli: '', login: '', noreply: '' })
+  expect(next.deployment.feishu).toMatchObject({ appId: 'cli_bot', botId: 'ou_bot' })
+  const bin = join(directory, 'worker-bin')
+  expect(readFileSync(join(bin, 'gh'), 'utf8')).toContain('gh is unavailable: this installation has no GitHub account.')
+  expect(readFileSync(join(bin, 'lark-cli'), 'utf8')).toContain(`exec '${BOT()}'`)
+  expect(readFileSync(workerGitConfig(directory), 'utf8')).not.toContain('credential "https://github.com"')
+  // Without either Source, setup asks for a GitHub repository or a Feishu bot.
+  const none = await restart({}, { feishu: null, github: { repository: '', cli: '' } })
+  await none.ready
+  expect(none.configured()).toBe(false)
+  expect(none.setupProblem).toMatchObject({ place: 'github', code: 'repositoryUnset' })
+  expect(none.health.runtime).toMatchObject({ state: 'paused', code: 'setupPending' })
+})
 
 it('credits each human reviewer once in the default delivery requirements on every commit of the PR, never with an empty commit', async () => {
   const delivery = runtime.prompts.current().config.delivery
@@ -1562,8 +1596,8 @@ it('refuses an ended ticket\'s worker its tools, and restricts the main Session 
   expect(guards.get(sessionId)!()).toBe('Ticket ended; new work needs a new authorized ticket')
   expect(restricts.get(runtime.masterId)).toEqual([{ allow: ['skill', 'bash', 'read', 'read_image', 'job_output', 'job_list', 'job_kill'] }])
   // A worker keeps only the profile's work tools: none that ask a person, change the profile, schedule or start work outside
-  // the worker slots, reach other Sessions or edit documents, whenever they were registered.
-  expect(restricts.get(sessionId)).toEqual([{ allow: ['read', 'read_image', 'grep', 'bash', 'job_output', 'job_list', 'job_kill', 'web_search', 'skill'] }])
+  // the worker slots, or reach other Sessions, whenever they were registered.
+  expect(restricts.get(sessionId)).toEqual([{ allow: ['read', 'read_image', 'grep', 'bash', 'job_output', 'job_list', 'job_kill', 'web_search', 'skill', 'present'] }])
 })
 
 it('gives an explicit ticket\'s worker a prompt without the limits of an inferred Mandate', async () => {
@@ -1717,7 +1751,7 @@ it('gives a subagent of a worker only the worker\'s work tools, and none once th
   const child = agents.get('child-1')! as unknown as { session: { header: { parentSession?: string } } }
   child.session.header = { parentSession: sessionId }
   await (runtime as unknown as { ctx: Context }).ctx.parallel('agent/created', { agent: child } as never)
-  expect(restricts.get('child-1')).toEqual([{ allow: ['read', 'read_image', 'grep', 'bash', 'job_output', 'job_list', 'job_kill', 'web_search', 'skill'] }])
+  expect(restricts.get('child-1')).toEqual([{ allow: ['read', 'read_image', 'grep', 'bash', 'job_output', 'job_list', 'job_kill', 'web_search', 'skill', 'present'] }])
   expect(guards.get('child-1')!()).toBeUndefined()
   runtime.engine.stopTicket(ticket.id)
   expect(guards.get('child-1')!()).toBe('Ticket ended; new work needs a new authorized ticket')
@@ -1739,7 +1773,7 @@ it('gives a subagent of a worker\'s subagent the same work tools and guard', asy
     agent.session.header = { parentSession: parent }
     await created.parallel('agent/created', { agent } as never)
   }
-  expect(restricts.get('grandchild-1')).toEqual([{ allow: ['read', 'read_image', 'grep', 'bash', 'job_output', 'job_list', 'job_kill', 'web_search', 'skill'] }])
+  expect(restricts.get('grandchild-1')).toEqual([{ allow: ['read', 'read_image', 'grep', 'bash', 'job_output', 'job_list', 'job_kill', 'web_search', 'skill', 'present'] }])
   runtime.engine.stopTicket(ticket.id)
   expect(guards.get('grandchild-1')!()).toBe('Ticket ended; new work needs a new authorized ticket')
 })

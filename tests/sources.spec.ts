@@ -779,6 +779,10 @@ describe('github source', () => {
       const off = await start({}, { enabled: false, config: {} })
       await vi.waitFor(() => expect(off.value.health.github).toMatchObject({ state: 'paused', code: 'sourceOff' }))
       await off.stop()
+      // Without a GitHub repository or CLI, a Feishu-only deployment keeps this Source paused instead of failing polls.
+      const unset = await start({ deployment: testDeployment({ repository: '', github: { cli: '', login: '', noreply: '' } }) })
+      await vi.waitFor(() => expect(unset.value.health.github).toMatchObject({ state: 'paused', detail: expect.stringContaining('GitHub is not configured') }))
+      await unset.stop()
       // Rounds fail, succeed, fail, fail: only the last two in a row make the error. A round reads through a Commands of its own.
       const outcomes = [false, true, false, false]
       let round = 0
